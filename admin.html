@@ -346,7 +346,7 @@ body{font-size:14px;min-height:100vh}
       <option value="">Alle Prioritäten</option><option value="dringend">Dringend</option><option value="hoch">Hoch</option><option value="normal">Normal</option><option value="niedrig">Niedrig</option>
     </select>
     <select class="field" id="fStatus" aria-label="Status (Liste)">
-      <option value="offen">Offene</option><option value="alle">Alle Status</option><option value="eingang">Eingang</option><option value="in_arbeit">In Bearbeitung</option><option value="wartend">Wartet</option><option value="erledigt">Erledigt</option><option value="storniert">Storniert</option>
+      <option value="offen">Offene</option><option value="alle">Alle Status</option><option value="eingang">Eingang</option><option value="in_arbeit">In Bearbeitung</option><option value="wartend">Wartet</option><option value="erledigt">Erledigt</option><option value="storniert">Storniert</option><option value="archiv">Archiv</option>
     </select>
     <button class="reset" id="fReset" type="button" hidden>Filter zurücksetzen</button>
   </div>
@@ -451,6 +451,7 @@ function storeGet(k){ try{return localStorage.getItem(k)}catch(e){return null} }
 function storeSet(k,v){ try{localStorage.setItem(k,v)}catch(e){} }
 
 // ---------- Filter ----------
+function matchQ(t,q){ return !q || [t.nr,t.titel,t.email,t.kunde,t.standort,t.kategorie,t.verantwortlich,t.beschreibung].join(" ").toLowerCase().includes(q); }
 function filtered(ignoreStatus){
   const f=S.f, q=f.q.trim().toLowerCase();
   return S.tickets.filter(t=>{
@@ -459,12 +460,12 @@ function filtered(ignoreStatus){
     if(f.person && (t.verantwortlich||"")!==f.person) return false;
     if(f.cat && (t.kategorie||"")!==f.cat) return false;
     if(f.prio && (t.prioritaet||"normal")!==f.prio) return false;
+    if(ignoreStatus!=="alle"){ if(!ignoreStatus&&f.status==="archiv") return !!t.archiviert&&matchQ(t,q); if(t.archiviert) return false; }
     if(!ignoreStatus){
       if(f.status==="offen" && !OPEN.includes(t.status)) return false;
       if(f.status!=="offen" && f.status!=="alle" && t.status!==f.status) return false;
     }
-    if(q){ const hay=[t.nr,t.titel,t.email,t.kunde,t.standort,t.kategorie,t.verantwortlich,t.beschreibung].join(" ").toLowerCase(); if(!hay.includes(q)) return false; }
-    return true;
+    return matchQ(t,q);
   });
 }
 function filterActive(){ const f=S.f; return !!(f.q||f.person||f.cat||f.prio||f.standort||f.mine); }
@@ -494,7 +495,7 @@ function kpiData(list){
   };
 }
 function renderKpis(){
-  const k=kpiData(filtered(true));
+  const k=kpiData(filtered("alle"));
   const diff=k.done30-k.donePrev;
   const dev = k.plan>0 ? (k.ist-k.plan)/k.plan : NaN;
   const cells=[
@@ -550,7 +551,7 @@ function renderBoard(){
     } else items.sort(sortBoard);
     const total=list.filter(t=>t.status===st).length;
     return '<section class="col" data-col="'+st+'" aria-label="'+ST[st].l+'">'+
-      '<div class="col-h"><span class="dot" '+dotStyle(st)+'></span><h2>'+ST[st].l+'</h2><span class="cnt num">'+total+(st==="erledigt"?" · 14 T":"")+'</span></div>'+
+      '<div class="col-h"><span class="dot" '+dotStyle(st)+'></span><h2>'+ST[st].l+'</h2><span class="cnt num">'+total+'</span>'+(st==="erledigt"&&total&&S.canWrite!==false?'<button class="btn small" type="button" id="btnArchAll" title="Alle erledigten und stornierten Aufträge ins Archiv verschieben">Ins Archiv</button>':'')+'</div>'+
       (items.length? items.map(cardHtml).join("") : '<div class="empty">'+(st==="eingang"?"Keine neuen Aufträge":"Leer")+'</div>')+more+
     '</section>';
   }).join("")+'</div>';
@@ -657,7 +658,7 @@ function groupTable(list,keyFn,label){
     keys.map(k=>row(k,g[k])).join("")+'</tbody></table></div>';
 }
 function renderControlling(){
-  const list=filtered(true);
+  const list=filtered("alle");
   return '<div class="ctrl">'+
     '<section class="panel wide"><h3>Eingang, Erledigung und offener Bestand</h3><p class="desc">Neue und erledigte Aufträge pro Kalenderwoche der letzten 12 Wochen. Die Linie zeigt, wie viele Aufträge am Ende der Woche offen waren. Liegt Eingang dauerhaft über Erledigung, wächst der Rückstau.</p>'+
       '<div class="legend"><span><i style="--c:var(--st-eingang)"></i>Eingang</span><span><i style="--c:var(--st-erledigt)"></i>Erledigt</span><span><i style="--c:var(--accent)"></i>Offener Bestand</span></div>'+chartFlow(list)+'</section>'+
@@ -735,13 +736,13 @@ function applyStatus(t,st,notiz){
 // ---------- Datenbank-Zuordnung ----------
 const MAP={planStd:"plan_std",istStd:"ist_std",geaendertAm:"geaendert_am",geaendertVon:"geaendert_von",verantwortlichEmail:"verantwortlich_email"};
 const TEXT_COLS=["titel","beschreibung","email","standort","kategorie","kunde","verantwortlich"];
-const SKIP=["id","nr","erstelltVon","erstellt","quelle","beispiel","geaendertAm"];
+const SKIP=["id","nr","erstelltVon","erstellt","quelle","beispiel","geaendertAm","archiviert"];
 function fromDb(r){
   return {id:r.id,nr:r.nr,titel:r.titel,beschreibung:r.beschreibung,email:r.email,standort:r.standort,kategorie:r.kategorie,
     prioritaet:r.prioritaet,kunde:r.kunde,verantwortlich:r.verantwortlich,verantwortlichEmail:r.verantwortlich_email||"",status:r.status,eingang:r.eingang,start:r.start,
     erledigt:r.erledigt,faellig:r.faellig,planStd:r.plan_std==null?null:+r.plan_std,istStd:r.ist_std==null?null:+r.ist_std,
     wert:r.wert==null?null:+r.wert,verlauf:Array.isArray(r.verlauf)?r.verlauf:[],beispiel:!!r.beispiel,quelle:r.quelle,
-    geaendertAm:r.geaendert_am,geaendertVon:r.geaendert_von,erstelltVon:r.email};
+    archiviert:r.archiviert||null,geaendertAm:r.geaendert_am,geaendertVon:r.geaendert_von,erstelltVon:r.email};
 }
 function toDb(p){
   const o={};
@@ -751,6 +752,19 @@ function toDb(p){
 function upsertLocal(row){
   const t=fromDb(row); const i=S.tickets.findIndex(x=>x.id===t.id);
   if(i>=0) S.tickets[i]=t; else S.tickets.push(t);
+}
+async function setArchived(id,on){
+  const t=S.tickets.find(x=>x.id===id); if(!t) return;
+  try{ const {data:rows,error}=await S.sb.from("auftraege").update({archiviert:on?new Date().toISOString():null}).eq("id",id).select();
+    if(error) throw error; if(rows&&rows[0]) upsertLocal(rows[0]); afterData(); closeDrawer(); toast((t.nr||"Auftrag")+(on?" archiviert":" aus dem Archiv geholt")); }
+  catch(err){ toast("Archivieren fehlgeschlagen: "+errMsg(err)); }
+}
+async function archiveAll(){
+  const ids=filtered(true).filter(t=>t.status==="erledigt"||t.status==="storniert").map(t=>t.id);
+  if(!ids.length) return;
+  try{ const {data:rows,error}=await S.sb.from("auftraege").update({archiviert:new Date().toISOString()}).in("id",ids).select();
+    if(error) throw error; (rows||[]).forEach(upsertLocal); afterData(); toast(ids.length+" Aufträge ins Archiv verschoben"); }
+  catch(err){ toast("Archivieren fehlgeschlagen: "+errMsg(err)); }
 }
 async function writeDoc(id,data){
   const {data:rows,error}=await S.sb.from("auftraege").update(toDb(data)).eq("id",id).select();
@@ -809,6 +823,7 @@ function openDrawer(id){
       '<div id="drConflict" hidden></div>'+
       '<div><h3 class="sec-h">Status</h3><div class="seg-status" id="stSeg">'+statusBtns+'</div>'+
         '<label style="display:grid;gap:4px;margin-top:8px;font-size:12px;color:var(--muted)">Notiz zur Statusänderung (optional) – bei „In Bearbeitung“ und „Erledigt“ geht sie per E-Mail an die meldende Person<input class="field" id="tNote" placeholder="z. B. Gerät getauscht, bitte testen"'+dis+'></label></div>'+
+      (!isNew&&!ro&&(t.status==="erledigt"||t.status==="storniert"||t.archiviert)?'<div><button class="btn small" type="button" data-arch="'+esc(t.id)+'" data-on="'+(t.archiviert?"0":"1")+'">'+(t.archiviert?"Aus dem Archiv holen":"Ins Archiv verschieben")+'</button>'+(t.archiviert?' <span class="muted" style="font-size:12px">archiviert am '+fDT(t.archiviert)+'</span>':'')+'</div>':'')+
       (!isNew&&t.email&&!ro?replyHtml(t):'')+
       '<div class="form">'+
         '<label class="full">Auftrag / Bezeichnung *<input class="field" id="tTitel" required value="'+esc(t.titel||"")+'"'+dis+'></label>'+
@@ -1050,6 +1065,8 @@ document.addEventListener("click",e=>{
   if(t.closest("[data-new]")){ openDrawer(null); return; }
   const srt=t.closest("th[data-sort]"); if(srt){ const k=srt.dataset.sort; S.sort = S.sort.k===k?{k,d:S.sort.d==="asc"?"desc":"asc"}:{k,d:["titel","email","kunde","standort","kategorie","verantwortlich","nr","faellig","prioritaet","status"].includes(k)?"asc":"desc"}; render(); return; }
   if(t.closest("#btnCsv")){ exportCsv(); return; }
+  if(t.closest("#btnArchAll")){ archiveAll(); return; }
+  const ar=t.closest("[data-arch]"); if(ar){ e.stopPropagation(); setArchived(ar.dataset.arch, ar.dataset.on==="1"); return; }
   if(t.closest("#exDel")){ S.confirmEx=true; renderNotices(); return; }
   if(t.closest("#exNo")){ S.confirmEx=false; renderNotices(); return; }
   if(t.closest("#exYes")){ deleteExamples(); return; }
